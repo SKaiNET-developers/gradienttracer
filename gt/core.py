@@ -67,40 +67,60 @@ def find_executable_functions(module: ModuleType) -> List[Tuple[Callable, str, s
     return executables
 
 
-def iterate_and_execute(folder_path: str) -> List[Dict[str, Any]]:
-    """Recursively find and execute all marked functions in test suites.
+def find_test_suites(folder_path: str) -> List[str]:
+    """Find the test suite folders a run covers.
+
+    A folder named ``TS-...`` is one suite, so ``gt src/TS-001 results`` runs that suite alone.
+    Any other folder is searched recursively for ``TS-...`` folders.
 
     Args:
-        folder_path: Root directory containing test suite folders.
+        folder_path: A test suite folder, or a directory containing test suite folders.
+
+    Returns:
+        List[str]: Paths of the test suite folders, sorted.
+    """
+    folder_path = os.path.normpath(folder_path)
+    if os.path.basename(os.path.abspath(folder_path)).startswith("TS-"):
+        return [folder_path]
+    suites = []
+    for root, dirs, _ in os.walk(folder_path):
+        for dir_name in dirs:
+            if dir_name.startswith("TS-"):
+                suites.append(os.path.join(root, dir_name))
+    return sorted(suites)
+
+
+def iterate_and_execute(folder_path: str) -> List[Dict[str, Any]]:
+    """Find and execute all marked functions in test suites.
+
+    Args:
+        folder_path: A test suite folder, or a directory containing test suite folders.
 
     Returns:
         List[Dict[str, Any]]: List of dictionaries containing execution results and metadata.
     """
     results = []
-    for root, dirs, files in os.walk(folder_path):
-        for dir_name in dirs:
-            if dir_name.startswith("TS-"):
-                ts_number = dir_name.split('-')[1]
-                ts_path = str(os.path.join(root, dir_name))
-                for file_name in os.listdir(ts_path):
-                    if file_name.startswith("UC-") and file_name.endswith(".py"):
-                        uc_number = file_name.split('-')[1].split('.')[0]
-                        file_path = os.path.join(ts_path, file_name)
-                        module_name = f"TS_{ts_number}_UC_{uc_number}"
-                        module = load_module_from_file(module_name, file_path)
-                        executable_functions = find_executable_functions(module)
-                        for func, description, op_type, op_params in executable_functions:
-                            inputs, result = func()
-                            results.append({
-                                'name': f"{module_name}.{func.__name__}",
-                                'description': description,
-                                'op_type': op_type,  # None if not specified
-                                'op_params': op_params,  # Empty dict if not specified
-                                'inputs': inputs,
-                                'result': result,
-                                'test_suite': f"TS-{ts_number}",
-                                'use_case': f"UC-{uc_number}"
-                            })
+    for ts_path in find_test_suites(folder_path):
+        ts_number = os.path.basename(os.path.abspath(ts_path)).split('-')[1]
+        for file_name in sorted(os.listdir(ts_path)):
+            if file_name.startswith("UC-") and file_name.endswith(".py"):
+                uc_number = file_name.split('-')[1].split('.')[0]
+                file_path = os.path.join(ts_path, file_name)
+                module_name = f"TS_{ts_number}_UC_{uc_number}"
+                module = load_module_from_file(module_name, file_path)
+                executable_functions = find_executable_functions(module)
+                for func, description, op_type, op_params in executable_functions:
+                    inputs, result = func()
+                    results.append({
+                        'name': f"{module_name}.{func.__name__}",
+                        'description': description,
+                        'op_type': op_type,  # None if not specified
+                        'op_params': op_params,  # Empty dict if not specified
+                        'inputs': inputs,
+                        'result': result,
+                        'test_suite': f"TS-{ts_number}",
+                        'use_case': f"UC-{uc_number}"
+                    })
     return results
 
 
