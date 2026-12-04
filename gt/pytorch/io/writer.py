@@ -19,7 +19,7 @@ def __convert_to_f32__(tensor: torch.Tensor) -> numpy.ndarray:
     return tensor
 
 
-def store_experiment_as_gguf(experiment_description: str, tensors: dict, operation_callback, gguf_file_path: str, operation_name: str = None, op_params: dict = None):
+def store_experiment_as_gguf(experiment_description: str, tensors: dict, operation_callback, gguf_file_path: str, operation_name: str = None, op_params: dict = None, gradients: dict = None):
     """
     Perform a mathematical operation on an array of tensors and store the operands, operator, and result in a gguf file.
 
@@ -29,6 +29,9 @@ def store_experiment_as_gguf(experiment_description: str, tensors: dict, operati
     :param gguf_file_path: Path to the gguf file to store the results
     :param operation_name: Name of the operation (if None, uses operation_callback.__name__)
     :param op_params: Dictionary of operation parameters (e.g., {'padding': 1, 'stride': 2})
+    :param gradients: Dictionary of gradients, stored as `grad_<key>`: `"input_<i>"` is the gradient
+        of the loss with respect to that input, `"result"` the gradient with respect to the result
+        (the seed of the backward pass)
     """
     # Convert tensors to Little Endian format after detaching them
     tensors_le = {name: __convert_to_f32__(__ensure_little_endian__(tensor.detach().numpy())) for name, tensor in tensors.items()}
@@ -72,6 +75,19 @@ def store_experiment_as_gguf(experiment_description: str, tensors: dict, operati
                 )
 
     writer.add_tensor("result", result_le)
+
+    if gradients:
+        for grad_name, gradient in gradients.items():
+            if grad_name != "result" and grad_name not in tensors:
+                raise ValueError(f"gradient '{grad_name}' has no tensor of that name")
+            of = result if grad_name == "result" else tensors[grad_name]
+            if tuple(gradient.shape) != tuple(of.shape):
+                raise ValueError(
+                    f"gradient '{grad_name}' has shape {tuple(gradient.shape)}, "
+                    f"its tensor has {tuple(of.shape)}"
+                )
+            gradient_le = __convert_to_f32__(__ensure_little_endian__(gradient.detach().numpy()))
+            writer.add_tensor(f"grad_{grad_name}", gradient_le)
     writer.write_header_to_file()
     writer.write_kv_data_to_file()
     writer.write_tensors_to_file()

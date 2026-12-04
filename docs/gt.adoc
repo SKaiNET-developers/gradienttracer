@@ -48,3 +48,44 @@ your_data/
     └── UC-002.py
 ....
 
+
+== Running
+
+`gt <source> <results>` runs every `TS-<NUMBER>` suite below `<source>`. When `<source>` is
+itself a suite folder, that suite alone is run:
+
+....
+gt src results          # every suite in src
+gt src/TS-001 results   # TS-001 alone
+....
+
+== Gradients
+
+A function stores the gradients of its case when its annotation sets `gradients=True`:
+
+[source,python]
+----
+@Executable("Product", op_type="multiply", gradients=True)
+def product():
+    a = torch.randn(2, 3, requires_grad=True)
+    b = torch.randn(2, 3, requires_grad=True)
+    return [a, b], a * b
+----
+
+The gradients are computed with autograd for the loss `sum(result * seed)`. The seed is the
+gradient of the loss with respect to the result, the value a backward pass starts from. Without
+a seed it is all ones. A function gives its own seed as a third return value:
+
+[source,python]
+----
+    return [a, b], a * b, torch.randn(2, 3)
+----
+
+The result file then also holds:
+
+* `grad_result`: the seed, with the shape of the result
+* `grad_input_<i>`: the gradient of the loss with respect to `input_<i>`, for every input
+  that has `requires_grad=True`
+
+An input without `requires_grad` gets no gradient. A function that sets `gradients=True` and
+has no such input is an error, and so is a seed without `gradients=True`.
