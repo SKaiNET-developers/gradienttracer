@@ -10,7 +10,8 @@ from gt.pytorch.io.writer import store_experiment_as_gguf
 from gt.pytorch.trace import trace
 
 
-def Executable(description: str, op_type: str = None, op_params: Dict[str, Any] = None) -> Callable:
+def Executable(description: str, op_type: str = None, op_params: Dict[str, Any] = None,
+               gradients: bool = False) -> Callable:
     """Decorator to mark functions as executable with a description.
 
     Args:
@@ -18,6 +19,8 @@ def Executable(description: str, op_type: str = None, op_params: Dict[str, Any] 
         op_type: The operation type for validation (e.g., 'conv2d', 'relu', 'flatten').
                  If not provided, the function name will be used.
         op_params: Optional dictionary of operation parameters (e.g., {'padding': 1, 'stride': 2, 'groups': 3}).
+        gradients: If True, the gradients of the case are stored too, see `compute_gradients`.
+                   The function returns `(inputs, result)` or `(inputs, result, seed)`.
 
     Returns:
         Callable: A decorator function that adds executable attributes.
@@ -27,9 +30,42 @@ def Executable(description: str, op_type: str = None, op_params: Dict[str, Any] 
         func.description = description
         func.op_type = op_type  # None means use function name
         func.op_params = op_params or {}  # Empty dict if not provided
+        func.gradients = gradients
         return func
 
     return decorator
+
+
+def compute_gradients(inputs: List[Any], result: Any, seed: Any = None) -> Dict[str, Any]:
+    """Compute the gradients of a case with autograd.
+
+    The loss is `sum(result * seed)`: `seed` is the gradient of the loss with respect to the
+    result, the value a backward pass starts from. Without a seed it is all ones, so the loss
+    is `sum(result)`.
+
+    Args:
+        inputs: The inputs of the case. Those with `requires_grad` get a gradient.
+        result: The result of the case, computed from the inputs.
+        seed: Optional tensor with the shape of the result.
+
+    Returns:
+        Dict[str, Any]: `"result"` -> the seed, and `"input_<i>"` -> the gradient of the loss
+        with respect to input `i`, for every input that requires a gradient.
+    """
+    import torch
+
+    if seed is None:
+        seed = torch.ones_like(result)
+    if seed.shape != result.shape:
+        raise ValueError(f"the seed has shape {tuple(seed.shape)}, the result has {tuple(result.shape)}")
+    wanted = [(i, t) for i, t in enumerate(inputs) if t.requires_grad]
+    if not wanted:
+        raise ValueError("gradients=True, but no input has requires_grad=True")
+    grads = torch.autograd.grad(result, [t for _, t in wanted], grad_outputs=seed.to(result.dtype))
+    gradients = {"result": seed.detach()}
+    for (i, _), grad in zip(wanted, grads):
+        gradients[f"input_{i}"] = grad.detach()
+    return gradients
 
 
 def load_module_from_file(module_name: str, file_path: str) -> ModuleType:
@@ -110,8 +146,19 @@ def iterate_and_execute(folder_path: str) -> List[Dict[str, Any]]:
                 module = load_module_from_file(module_name, file_path)
                 executable_functions = find_executable_functions(module)
                 for func, description, op_type, op_params in executable_functions:
-                    inputs, result = func()
+                    returned = func()
+                    inputs, result = returned[0], returned[1]
+                    gradients = None
+                    if getattr(func, 'gradients', False):
+                        seed = returned[2] if len(returned) > 2 else None
+                        gradients = compute_gradients(inputs, result, seed)
+                    elif len(returned) > 2:
+                        raise ValueError(
+                            f"{module_name}.{func.__name__} returns a seed, "
+                            "but its @Executable does not set gradients=True"
+                        )
                     results.append({
+                        'gradients': gradients,  # None unless the case stores gradients
                         'name': f"{module_name}.{func.__name__}",
                         'description': description,
                         'op_type': op_type,  # None if not specified
@@ -151,7 +198,8 @@ def exec_and_store(folder_path: str, output_path: str, generate_dot:bool == Fals
             operation_callback=lambda *args: result['result'],
             gguf_file_path=gguf_file_path,
             operation_name=op_name,
-            op_params=result.get('op_params', {})
+            op_params=result.get('op_params', {}),
+            gradients=result.get('gradients')
         )
 
         if generate_dot:
