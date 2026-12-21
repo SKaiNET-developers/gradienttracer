@@ -89,3 +89,21 @@ The result file then also holds:
 
 An input without `requires_grad` gets no gradient. A function that sets `gradients=True` and
 has no such input is an error, and so is a seed without `gradients=True`.
+
+== Integers
+
+Every tensor of a case is stored as float32. That rounds an integer beyond 2^24. A function
+keeps its integers when its annotation sets `integers=True`:
+
+[source,python]
+----
+@Executable("Sum of two large integers", op_type="add", integers=True)
+def add_large():
+    a = torch.tensor([9_007_199_254_740_993], dtype=torch.int64)
+    b = torch.tensor([1], dtype=torch.int64)
+    return [a, b], a + b
+----
+
+An input or a result of dtype `int64` or `int32` is then stored with that dtype, as the GGUF
+tensor type `I64` or `I32`. Tensors of another dtype are stored as float32 as before, and so
+are gradients.

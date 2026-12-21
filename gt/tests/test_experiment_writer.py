@@ -60,3 +60,36 @@ class TestExperiment(unittest.TestCase):
         self.assertTrue(torch.allclose(y, read_operand2))
         self.assertEqual('Simple addition', description)
         self.assertTrue(torch.allclose(addition_op(x, y), read_result))
+
+
+class TestIntegers(unittest.TestCase):
+    """A case keeps its int64 and int32 tensors when it asks for it; by default they are float32."""
+
+    BIG = [0, -1, 16_777_217, 9_007_199_254_740_993, -(2 ** 63), 2 ** 63 - 1]
+
+    def store(self, tmp, **kwargs):
+        path = os.path.join(tmp, 'integers.gguf')
+        a = torch.tensor(self.BIG, dtype=torch.int64)
+        b = torch.tensor([1, 2, 3, 4, 5, 6], dtype=torch.int32)
+        c = torch.tensor([0.5, 1.5, 2.5, 3.5, 4.5, 5.5], dtype=torch.float64)
+        store_experiment_as_gguf(
+            "Integers", {"input_0": a, "input_1": b, "input_2": c}, lambda x, y, z: x, path, **kwargs
+        )
+        return gguf.GGUFReader(path)
+
+    def test_integers_are_kept_on_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reader = self.store(tmp, integers=True)
+            tensors = {t.name: t for t in reader.tensors}
+            self.assertEqual(gguf.GGMLQuantizationType.I64, tensors["input_0"].tensor_type)
+            self.assertEqual(gguf.GGMLQuantizationType.I32, tensors["input_1"].tensor_type)
+            self.assertEqual(gguf.GGMLQuantizationType.F32, tensors["input_2"].tensor_type)
+            self.assertEqual(gguf.GGMLQuantizationType.I64, tensors["result"].tensor_type)
+            self.assertEqual(self.BIG, tensors["input_0"].data.tolist())
+            self.assertEqual(self.BIG, tensors["result"].data.tolist())
+
+    def test_by_default_every_tensor_is_float32(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reader = self.store(tmp)
+            for tensor in reader.tensors:
+                self.assertEqual(gguf.GGMLQuantizationType.F32, tensor.tensor_type, tensor.name)
