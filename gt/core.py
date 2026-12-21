@@ -11,7 +11,7 @@ from gt.pytorch.trace import trace
 
 
 def Executable(description: str, op_type: str = None, op_params: Dict[str, Any] = None,
-               gradients: bool = False) -> Callable:
+               gradients: bool = False, integers: bool = False) -> Callable:
     """Decorator to mark functions as executable with a description.
 
     Args:
@@ -21,6 +21,8 @@ def Executable(description: str, op_type: str = None, op_params: Dict[str, Any] 
         op_params: Optional dictionary of operation parameters (e.g., {'padding': 1, 'stride': 2, 'groups': 3}).
         gradients: If True, the gradients of the case are stored too, see `compute_gradients`.
                    The function returns `(inputs, result)` or `(inputs, result, seed)`.
+        integers: If True, an input or a result of dtype int64 or int32 is stored with that dtype
+                  and every integer is exact. By default every tensor is stored as float32.
 
     Returns:
         Callable: A decorator function that adds executable attributes.
@@ -31,6 +33,7 @@ def Executable(description: str, op_type: str = None, op_params: Dict[str, Any] 
         func.op_type = op_type  # None means use function name
         func.op_params = op_params or {}  # Empty dict if not provided
         func.gradients = gradients
+        func.integers = integers
         return func
 
     return decorator
@@ -159,6 +162,7 @@ def iterate_and_execute(folder_path: str) -> List[Dict[str, Any]]:
                         )
                     results.append({
                         'gradients': gradients,  # None unless the case stores gradients
+                        'integers': getattr(func, 'integers', False),
                         'name': f"{module_name}.{func.__name__}",
                         'description': description,
                         'op_type': op_type,  # None if not specified
@@ -199,7 +203,8 @@ def exec_and_store(folder_path: str, output_path: str, generate_dot:bool == Fals
             gguf_file_path=gguf_file_path,
             operation_name=op_name,
             op_params=result.get('op_params', {}),
-            gradients=result.get('gradients')
+            gradients=result.get('gradients'),
+            integers=result.get('integers', False)
         )
 
         if generate_dot:

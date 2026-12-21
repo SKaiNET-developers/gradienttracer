@@ -19,7 +19,14 @@ def __convert_to_f32__(tensor: torch.Tensor) -> numpy.ndarray:
     return tensor
 
 
-def store_experiment_as_gguf(experiment_description: str, tensors: dict, operation_callback, gguf_file_path: str, operation_name: str = None, op_params: dict = None, gradients: dict = None):
+def __as_stored__(tensor: numpy.ndarray, integers: bool) -> numpy.ndarray:
+    """The array as the file holds it: float32, or its own int64 or int32 when `integers` is set."""
+    if integers and tensor.dtype in (np.int64, np.int32):
+        return tensor
+    return __convert_to_f32__(tensor)
+
+
+def store_experiment_as_gguf(experiment_description: str, tensors: dict, operation_callback, gguf_file_path: str, operation_name: str = None, op_params: dict = None, gradients: dict = None, integers: bool = False):
     """
     Perform a mathematical operation on an array of tensors and store the operands, operator, and result in a gguf file.
 
@@ -32,13 +39,16 @@ def store_experiment_as_gguf(experiment_description: str, tensors: dict, operati
     :param gradients: Dictionary of gradients, stored as `grad_<key>`: `"input_<i>"` is the gradient
         of the loss with respect to that input, `"result"` the gradient with respect to the result
         (the seed of the backward pass)
+    :param integers: If True, an input or a result of dtype int64 or int32 is stored with that
+        dtype (GGUF `I64`, `I32`), so every integer is exact. By default every tensor is stored
+        as float32, which rounds an integer beyond 2^24. Gradients are always float32.
     """
     # Convert tensors to Little Endian format after detaching them
-    tensors_le = {name: __convert_to_f32__(__ensure_little_endian__(tensor.detach().numpy())) for name, tensor in tensors.items()}
+    tensors_le = {name: __as_stored__(__ensure_little_endian__(tensor.detach().numpy()), integers) for name, tensor in tensors.items()}
 
     # Perform the operation using the callback and detach the result tensor
     result = operation_callback(*[tensor.detach() for tensor in tensors.values()])
-    result_le = __convert_to_f32__(__ensure_little_endian__(result.detach().numpy()))
+    result_le = __as_stored__(__ensure_little_endian__(result.detach().numpy()), integers)
 
     # Use provided operation_name, fallback to callback's __name__
     name = operation_name if operation_name else operation_callback.__name__
